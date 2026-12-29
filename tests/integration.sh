@@ -16,7 +16,11 @@ status=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/v1/models")
 [[ "$status" == 401 ]]
 curl -fsS -H "Authorization: Bearer $KEY" "$BASE/v1/models" | python3 -c 'import json,sys; assert json.load(sys.stdin)["data"][0]["id"] == "tinyasr"'
 espeak-ng -v en-us -s 145 -w "$TMP/english.wav" 'Hello. This is a test of speech recognition.'
-espeak-ng -v ru -s 140 -w "$TMP/russian.wav" 'Привет! Сегодня мы проверяем распознавание речи. Это простой тест.'
+# The robotic Russian eSpeak voice can be rejected by Silero VAD. Use a pinned public speech fixture instead.
+curl --fail --location --retry 3 --max-time 60 \
+    https://huggingface.co/bond005/wav2vec2-large-ru-golos/resolve/88313900714233f1d3562ad4bd4bd07bce1132f3/test_sound_ru.flac \
+    -o "$TMP/russian.flac"
+ffmpeg -nostdin -loglevel error -i "$TMP/russian.flac" -ar 16000 -ac 1 "$TMP/russian.wav"
 ffmpeg -nostdin -loglevel error -i "$TMP/english.wav" -c:a libopus "$TMP/voice.ogg"
 ffmpeg -nostdin -loglevel error -f lavfi -i color=c=black:s=64x64:r=5 -i "$TMP/russian.wav" -c:v libx264 -c:a aac -shortest "$TMP/note.mp4"
 transcribe() {
@@ -24,18 +28,22 @@ transcribe() {
         -F model=tinyasr -F "file=@$1" "${@:2}" "$BASE/v1/audio/transcriptions"
 }
 transcribe "$TMP/voice.ogg" -F language=en > "$TMP/en.json"
+transcribe "$TMP/russian.wav" -F language=ru > "$TMP/ru-wav.json"
 transcribe "$TMP/note.mp4" -F language=ru > "$TMP/ru.json"
 transcribe "$TMP/english.wav" -F response_format=verbose_json > "$TMP/auto.json"
 python3 - "$TMP" <<'PY'
 import json, pathlib, re, sys
 p = pathlib.Path(sys.argv[1])
 en = json.loads((p/'en.json').read_text())['text']
+ru_wav = json.loads((p/'ru-wav.json').read_text())['text']
 ru = json.loads((p/'ru.json').read_text())['text']
 auto = json.loads((p/'auto.json').read_text())
+print('Public test fixtures:', {'English OGG': en, 'Russian WAV': ru_wav, 'Russian MP4': ru, 'auto language': auto['language']})
 assert re.search(r'hello|test|speech', en, re.I), repr(en)
-assert re.search(r'привет|тест|реч|распознав', ru, re.I), repr(ru)
-assert auto['language'] in ('en','ru','uk') and auto['text'].strip() and auto['words'], auto
-print('Real inference passed: English OGG, Russian MP4 and automatic language detection.')
+assert re.search(r'нейросет|хорошо', ru_wav, re.I), repr(ru_wav)
+assert re.search(r'нейросет|хорошо', ru, re.I), repr(ru)
+assert auto['language'] == 'en' and auto['text'].strip() and auto['words'], auto
+print('Real inference passed: English OGG, Russian WAV and MP4, automatic language detection.')
 PY
 printf 'not an audio container' > "$TMP/invalid.ogg"
 status=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" -F model=tinyasr -F "file=@$TMP/invalid.ogg" "$BASE/v1/audio/transcriptions")
