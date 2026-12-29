@@ -12,6 +12,9 @@ import anyio
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
+from starlette.requests import ClientDisconnect
+from python_multipart.exceptions import MultipartParseError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from engine import Engine
@@ -73,16 +76,19 @@ async def guard(request: Request, call_next):
         return error(401, 'Invalid API key', {'WWW-Authenticate': 'Bearer'})
     if request.url.path != '/v1/audio/transcriptions' or request.method != 'POST':
         return await call_next(request)
-    if request.headers.get('transfer-encoding'):
-        return error(411, 'Chunked uploads are not supported; send Content-Length')
-    length = request.headers.get('content-length')
-    if length is None:
-        return error(411, 'Content-Length required')
-    if not length.isdecimal() or len(length) > 12:
-        return error(400, 'Invalid Content-Length')
-    if int(length) > MAX_BODY:
-        return error(413, 'Request too large')
-    if not request.headers.get('content-type', '').lower().startswith('multipart/form-data;'):
+    lengths = request.headers.getlist('content-length')
+    encodings = request.headers.getlist('transfer-encoding')
+    # Reject ambiguous framing; HTTP/2 and chunked uploads need not declare a size.
+    if len(lengths) > 1 or (lengths and encodings):
+        return error(400, 'Ambiguous request framing')
+    if encodings and (len(encodings) != 1 or encodings[0].strip().lower() != 'chunked'):
+        return error(400, 'Unsupported Transfer-Encoding')
+    if lengths:
+        if not re.fullmatch(r'[0-9]{1,12}', lengths[0]):
+            return error(400, 'Invalid Content-Length')
+        if int(lengths[0]) > MAX_BODY:
+            return error(413, 'Request too large')
+    if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'multipart/form-data':
         return error(415, 'Expected multipart/form-data')
     now = time.monotonic()
     recent = app.state.recent
@@ -142,13 +148,31 @@ def decode_and_transcribe(upload, extension, language, prompt):
         return app.state.engine.transcribe(pcm, language, prompt)
 
 
+async def bounded_body(request: Request):
+    # ASGI delivers the decoded HTTP body, including for chunked requests.
+    # Enforce the limit before passing each chunk to the multipart parser.
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > MAX_BODY:
+            raise HTTPException(413, 'Request too large')
+        yield chunk
+
+
 @app.post('/v1/audio/transcriptions')
 async def transcriptions(request: Request):
     try:
         with anyio.fail_after(30):
-            form = await request.form(max_files=1, max_fields=12, max_part_size=8192)
+            form = await MultiPartParser(
+                request.headers, bounded_body(request),
+                max_files=1, max_fields=12, max_part_size=8192,
+            ).parse()
     except TimeoutError:
         return error(408, 'Upload timed out')
+    except (MultiPartException, MultipartParseError):
+        return error(400, 'Invalid multipart upload')
+    except ClientDisconnect:
+        return error(400, 'Upload interrupted')
     try:
         file = form.get('file')
         if not isinstance(file, UploadFile):

@@ -1,5 +1,6 @@
 """Tests the real HTTP and FFmpeg paths with a fake native TinyASR C ABI."""
 import io
+import httpx
 import os
 from pathlib import Path
 import subprocess
@@ -47,4 +48,26 @@ with tempfile.TemporaryDirectory() as temp:
         assert request({'stream':'true'}).status_code == 400
         assert request({'temperature':'1'}).status_code == 400
         assert request().status_code == 429
-print('PASS: C ABI test double, real FFmpeg, authentication, models, JSON/text/timestamps, request size, duration, invalid input, rate limit')
+        # Use a separate quota window for the framing regressions.
+        app.state.recent.clear()
+
+        def streamed_upload(audio):
+            prepared = httpx.Request('POST', 'http://testserver/v1/audio/transcriptions',
+                                    data={'model': 'tinyasr'}, files={'file': ('test.wav', audio)})
+            body = prepared.read()
+            headers = {**auth, 'Content-Type': prepared.headers['content-type']}
+            return client.post('/v1/audio/transcriptions', headers=headers,
+                               content=(body[i:i+16384] for i in range(0, len(body), 16384)))
+
+        r = streamed_upload(wav())
+        assert r.status_code == 200 and r.json() == {'text': 'test'}, r.text
+        assert streamed_upload(b'x' * (3 * 1024 * 1024)).status_code == 413
+        # The file cap is smaller than the total multipart cap and must still apply.
+        assert streamed_upload(b'x' * (1024 * 1024 + 1)).status_code == 413
+        assert client.post('/v1/audio/transcriptions', headers={
+            **auth, 'Content-Type': 'multipart/form-data; boundary=test',
+            'Content-Length': '1', 'Transfer-Encoding': 'chunked',
+        }, content=b'x').status_code == 400
+        # Errors must release the busy flag: a subsequent valid request succeeds.
+        assert request().status_code == 200
+print('PASS: C ABI test double, real FFmpeg, authentication, models, JSON/text/timestamps, request size, duration, invalid input, rate limit, chunked uploads and ambiguous framing')
