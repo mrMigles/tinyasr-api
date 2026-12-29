@@ -2,29 +2,16 @@
 
 A small self-hosted OpenAI-compatible **speech-to-text** API for Telegram Recap and other OpenAI SDK clients. This is not a chat/completions LLM. It runs the upstream [TinyASR](https://github.com/dkaraush/tinyasr) native Rust engine on CPU, using the pinned `en-ru-uk` model, Silero VAD and tinylid language ID. No GPU, cloud inference service or external model download at runtime is required.
 
-## Deploy a published image
+## Deploy in Portainer (no scripts, no local files)
 
-Requirements: Docker Engine with Compose v2 and OpenSSL. The GitHub repository/package may be private; authenticate once with a GitHub token authorized to read packages if necessary:
+1. In Portainer, open **Stacks > Add stack > Web editor**.
+2. Paste the contents of [`compose.yaml`](compose.yaml) and set the `ASR_API_KEY` stack environment variable to a long random bearer token (32+ characters).
+3. Optionally set `ASR_PORT` (default `8000`) and `ASR_BIND` (default `127.0.0.1`). To allow another host on a trusted network to reach the API, set `ASR_BIND` to your server’s private interface IP, or `0.0.0.0` with a firewall and a TLS reverse proxy. For Docker-to-Docker access on the same user-defined network, leave the host binding on loopback.
+4. Select the authenticated GHCR registry for this private package (GitHub PAT with `read:packages`) and deploy. No `init.sh`, build, mounted key file or local repository checkout is needed.
 
-```sh
-# Use a personal access token with read:packages, not the TinyASR API key.
-read -rs GHCR_TOKEN
-printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u mrMigles --password-stdin
-unset GHCR_TOKEN
+Health: `http://127.0.0.1:8000/health` from the Docker host. If using a local Docker CLI rather than Portainer, configure the same variables in `.env` and run `docker compose up -d`.
 
-git clone https://github.com/mrMigles/tinyasr-api.git
-cd tinyasr-api
-sh init.sh
-```
-
-The init script creates a random 256-bit bearer key in `secrets/api_key` (it never prints it), pulls the image and starts the service. Existing keys are preserved. The API is bound to `127.0.0.1:8000` by default. To build locally instead: `sh init.sh --build` (do not set `ASR_IMAGE` to the GHCR image if building locally).
-
-```sh
-docker compose ps
-curl -fsS http://127.0.0.1:8000/health
-```
-
-The image is published at `ghcr.io/mrmigles/tinyasr-api:latest` for successful `main` CI runs, as well as immutable-by-convention commit SHA tags (`sha-<full-commit-sha>`) and `v*` release tags. For production, prefer an image digest or tested SHA tag over `latest`.
+The image is published at `ghcr.io/mrmigles/tinyasr-api:latest` for successful `main` CI runs, together with commit SHA tags (`sha-<full-commit-sha>`) and `v*` release tags. For production, prefer an image digest or tested SHA tag over `latest`. Update the Stack or pull/recreate to pick up a new tag.
 
 ## API
 
@@ -35,7 +22,7 @@ The image is published at `ghcr.io/mrmigles/tinyasr-api:latest` for successful `
 | POST | `/v1/audio/transcriptions` | Bearer key |
 
 ```sh
-export TINYASR_API_KEY=$(cat secrets/api_key)
+export TINYASR_API_KEY='your-key-here'
 curl -fsS http://127.0.0.1:8000/v1/audio/transcriptions \
   -H "Authorization: Bearer $TINYASR_API_KEY" \
   -F model=tinyasr -F language=ru -F file=@voice.ogg
@@ -64,7 +51,7 @@ Recap currently shares `_get_openai_client()` for text requests and transcriptio
 
 ```dotenv
 RECAP_TRANSCRIPTION_URL=https://asr.example.com/v1
-RECAP_TRANSCRIPTION_TOKEN=<the contents of secrets/api_key>
+RECAP_TRANSCRIPTION_TOKEN=<the ASR_API_KEY value>
 RECAP_TRANSCRIPTION_MODEL=tinyasr
 RECAP_TRANSCRIPTION_LANGUAGE=ru
 ```
@@ -75,12 +62,12 @@ For two containers on the same Docker host, use a shared user-defined Docker net
 
 ## Security and configuration
 
-- Mandatory constant-time Bearer key comparison on every non-health endpoint. API key mounted as a file; no real key is committed. The host `secrets/` directory is private (`0700`); the key file is `0644` inside it so the unprivileged container can read the Compose bind-mounted secret. Docker/host administrators can still read it.
+- Mandatory constant-time Bearer key comparison on every non-health endpoint. Set the key in Portainer Stack environment variables (`ASR_API_KEY`); no real key is committed. Docker/Portainer administrators can read container environment variables. For deployments requiring file-based secrets, `ASR_API_KEY_FILE` is supported by the API as a fallback. Missing or weak keys fail startup.
 - Container runs as UID/GID 10001, read-only root filesystem, all capabilities dropped, no-new-privileges, process/CPU/RAM limits. Temporary files live in capped tmpfs and are removed after each request; no audio or transcript is persisted. Audio is converted only to 16 kHz mono float PCM locally; FFmpeg is subprocess-isolated, restricted to known input demuxers and local file/pipe protocols, time and duration limits. Keep the OS and FFmpeg patched.
 - One in-flight transcription per instance (429 + Retry-After if busy), 30 authenticated requests/minute, 30s upload timeout, 60s FFmpeg timeout, max 25 MiB audio, 600s decoded duration. Native inference itself is not hard-timed out. Uvicorn connection limit and size caps protect shared resources; this is not a public multi-tenant quota system.
 - Logging excludes request bodies, transcript content, key, and FFmpeg output. API docs are disabled and health returns minimal status. Container uses a single worker; models initialize once and stay in RAM, and each request gets a separate native file session.
 - Default host binding is loopback. For remote access, configure your existing HTTPS reverse proxy using `nginx.example.conf` (replace hostname/cert paths; adds TLS, body cap, IP-based throttling). Do not expose plain HTTP with a bearer key over an untrusted network. Do not change the host binding to `0.0.0.0` without protection.
-- Rotate the key: replace the file atomically inside the private directory, set appropriate permissions, recreate the container (`docker compose up -d --force-recreate`), and update clients. A single active API key is supported.
+- Rotate the key: change `ASR_API_KEY` in the stack, redeploy the container and update clients. A single active API key is supported.
 
 Configuration is in `.env.example` (copy to `.env` if needed). Default limits are coordinated with 128 MiB temporary storage and 1 GiB RAM. If raising duration or upload limits, review tmpfs size, RAM, concurrency and reverse proxy limits together. Thread count defaults to 2 and should not exceed the CPU allocation unless load-tested.
 

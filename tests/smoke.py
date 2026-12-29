@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as temp:
     (tmp / 'silero_vad.onnx').write_bytes(b'dummy')
     key = 'sk-asr-' + 'a' * 64
     (tmp / 'key').write_text(key)
-    os.environ.update(ASR_API_KEY_FILE=str(tmp / 'key'), ASR_LIB=str(tmp / 'fake.so'), ASR_MODELS=str(tmp),
+    os.environ.update(ASR_API_KEY=key, ASR_API_KEY_FILE=str(tmp / 'no-such-key'), ASR_LIB=str(tmp / 'fake.so'), ASR_MODELS=str(tmp),
                       ASR_MAX_UPLOAD_MB='1', ASR_MAX_AUDIO_SECONDS='2', ASR_MAX_REQUESTS_PER_MINUTE='10')
     from app import app
     def wav(seconds=1):

@@ -3,8 +3,9 @@
 set -euo pipefail
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-sh init.sh --key-only
-KEY=$(cat secrets/api_key)
+export ASR_API_KEY="${ASR_API_KEY:-sk-asr-$(openssl rand -hex 32)}"
+export ASR_BIND=127.0.0.1
+KEY=$ASR_API_KEY
 BASE="http://127.0.0.1:${ASR_PORT:-8000}"
 docker compose up -d --no-build --pull never
 for i in $(seq 1 60); do

@@ -36,9 +36,13 @@ def error(status, message, headers=None):
 
 @asynccontextmanager
 async def lifespan(app):
-    key = Path(os.getenv('ASR_API_KEY_FILE', '/run/secrets/asr_api_key')).read_bytes().strip()
-    if not re.fullmatch(rb'[A-Za-z0-9_-]{32,128}', key):
-        raise RuntimeError('A strong API key file is required')
+    key = os.getenv('ASR_API_KEY', '').strip().encode('utf-8')
+    if not key:
+        key_file = Path(os.getenv('ASR_API_KEY_FILE', '/run/secrets/asr_api_key'))
+        if key_file.is_file():
+            key = key_file.read_bytes().strip()
+    if not re.fullmatch(rb'[A-Za-z0-9._~+/-]{32,256}={0,2}', key):
+        raise RuntimeError('Set ASR_API_KEY to a strong bearer token (32+ characters), or mount ASR_API_KEY_FILE')
     if min(MAX_UPLOAD, MAX_AUDIO, RATE, THREADS) <= 0:
         raise RuntimeError('Limits must be positive')
     app.state.key = b'Bearer ' + key
