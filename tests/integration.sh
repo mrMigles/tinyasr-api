@@ -46,6 +46,8 @@ assert re.search(r'нейросет|хорошо', ru, re.I), repr(ru)
 assert auto['language'] == 'en' and auto['text'].strip() and auto['words'], auto
 print('Real inference passed: English OGG, Russian WAV and MP4, automatic language detection.')
 PY
+# Verify actual HTTP requests from the official SDK, including chunked file uploads.
+"${ASR_SDK_PYTHON:-python3}" tests/openai_sdk.py "$BASE/v1" "$TMP/voice.ogg" "$TMP/note.mp4"
 printf 'not an audio container' > "$TMP/invalid.ogg"
 status=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" -F model=tinyasr -F "file=@$TMP/invalid.ogg" "$BASE/v1/audio/transcriptions")
 [[ "$status" == 400 ]]

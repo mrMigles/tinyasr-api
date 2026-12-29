@@ -39,8 +39,16 @@ jobs:
       - name: Prepare fixtures
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends espeak-ng ffmpeg
+          sudo apt-get install -y --no-install-recommends espeak-ng ffmpeg python3-venv
+          python3 -m venv "$RUNNER_TEMP/asr-sdk"
+          "$RUNNER_TEMP/asr-sdk/bin/python" -m pip install --disable-pip-version-check 'openai==3.76.1'
+          python3 -m venv "$RUNNER_TEMP/asr-smoke"
+          "$RUNNER_TEMP/asr-smoke/bin/python" -m pip install --disable-pip-version-check -r requirements.txt 'httpx==0.28.1'
+      - name: Upload security regression tests
+        run: '"$RUNNER_TEMP/asr-smoke/bin/python" tests/smoke.py'
       - name: Runtime integration tests
+        env:
+          ASR_SDK_PYTHON: ${{ runner.temp }}/asr-sdk/bin/python
         run: bash tests/integration.sh
       - name: Diagnostics
         if: failure()

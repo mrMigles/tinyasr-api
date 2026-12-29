@@ -31,7 +31,7 @@ curl -fsS http://127.0.0.1:8000/v1/audio/transcriptions \
 
 `model=tinyasr` is required. Specify `language=ru`, `en` or `uk` to force a language, or omit it for automatic detection among these three. Language ID is based on the first 60 seconds of the recording; if no speech is found there, Russian is the fallback. One language is used for each recognition, not simultaneous language switching. Other upstream model packs are not bundled.
 
-Supported inputs: WAV, OGG/Opus, MP3, MPGA, MPEG audio, FLAC, AAC, M4A, MP4, WebM, MKV (audio extracted from the first audio track). Send a real `multipart/form-data` upload with Content-Length. Default max file is 25 MiB and max decoded audio is 600 seconds. `response_format=json` (default), `text` or `verbose_json` (word times, duration, language) are supported. `prompt` is passed as native context biasing. No streaming, translation, diarization, chat completions, SRT/VTT or segment timestamps. The API implements the OpenAI transcription request/response subset that Recap uses; it is not a complete OpenAI server.
+Supported inputs: WAV, OGG/Opus, MP3, MPGA, MPEG audio, FLAC, AAC, M4A, MP4, WebM, MKV (audio extracted from the first audio track). Send a real `multipart/form-data` upload. Both known-length uploads and chunked uploads (including non-seekable OpenAI SDK file streams) are supported; the server enforces the total body cap while reading either kind. Default max file is 25 MiB and max decoded audio is 600 seconds. `response_format=json` (default), `text` or `verbose_json` (word times, duration, language) are supported. `prompt` is passed as native context biasing. No streaming, translation, diarization, chat completions, SRT/VTT or segment timestamps. The API implements the OpenAI transcription request/response subset that Recap uses; it is not a complete OpenAI server.
 
 ### Python OpenAI client
 
@@ -47,7 +47,7 @@ print(response.text)
 
 ### Recap integration
 
-Recap currently shares `_get_openai_client()` for text requests and transcriptions. Do **not** replace `RECAP_LLM_URL` or `OPENAI_TOKEN` with this service: it cannot serve chat or embeddings. Add a dedicated transcription OpenAI client and point `_transcribe_audio_file()` to it, with existing LLM config as fallback. Use these proposed variables:
+Recap supports a dedicated transcription endpoint. Do **not** replace `RECAP_LLM_URL` or `OPENAI_TOKEN` with this service: it cannot serve chat or embeddings. Set the following Recap variables:
 
 ```dotenv
 RECAP_TRANSCRIPTION_URL=https://asr.example.com/v1
@@ -56,7 +56,7 @@ RECAP_TRANSCRIPTION_MODEL=tinyasr
 RECAP_TRANSCRIPTION_LANGUAGE=ru
 ```
 
-Omit `RECAP_TRANSCRIPTION_LANGUAGE` for auto-detection. Recap's `.ogg` voice and `.mp4` video note uploads work without changing its file conversion logic. These URL/token variables require a small change to Recap; they are not implemented in the existing Recap repository as of the initial TinyASR integration. Alternatively, if Recap already talks to a LiteLLM gateway you control, add the model route using `litellm.example.yaml` and only change `RECAP_TRANSCRIPTION_MODEL=tinyasr` in Recap. Check the route with your LiteLLM version.
+Omit `RECAP_TRANSCRIPTION_LANGUAGE` for auto-detection. Recap's `.ogg` voice and `.mp4` video note uploads work without changing its file conversion logic. Alternatively, if Recap already talks to a LiteLLM gateway you control, add the model route using `litellm.example.yaml` and only change `RECAP_TRANSCRIPTION_MODEL=tinyasr` in Recap. Check the route with your LiteLLM version.
 
 For two containers on the same Docker host, use a shared user-defined Docker network named e.g. `asr-internal`, add both containers to it, and set the base URL to `http://tinyasr:8000/v1`. Network DNS names do not resolve across unrelated Compose projects by default. For a remote host, use HTTPS as described below.
 
@@ -73,8 +73,8 @@ Configuration is in `.env.example` (copy to `.env` if needed). Default limits ar
 
 ## CI and testing
 
-GitHub Actions builds the image natively on `ubuntu-24.04` (AMD64) and `ubuntu-24.04-arm` (ARM64). Each architecture must start its real container, load actual upstream models, transcribe synthetic English OGG and a public Russian WAV/MP4 sample, validate auto-detection with word times, and reject unauthorized or bad input before being pushed under a commit-specific architecture tag. The Russian sample is downloaded at test time from [bond005/wav2vec2-large-ru-golos](https://huggingface.co/bond005/wav2vec2-large-ru-golos) at a pinned revision; runtime images do not include or download it. The final multi-arch manifest is published only after both succeed. No package secrets beyond the standard Actions token are required. Private repository/package access and Actions availability are controlled by your GitHub account settings.
+GitHub Actions builds the image natively on `ubuntu-24.04` (AMD64) and `ubuntu-24.04-arm` (ARM64). Each architecture must start its real container, load actual upstream models, transcribe synthetic English OGG and a public Russian WAV/MP4 sample, validate auto-detection with word times, verify the official OpenAI Python SDK (3.76.1; sync/async, seekable/non-seekable file uploads), and reject unauthorized or bad input before being pushed under a commit-specific architecture tag. The Russian sample is downloaded at test time from [bond005/wav2vec2-large-ru-golos](https://huggingface.co/bond005/wav2vec2-large-ru-golos) at a pinned revision; runtime images do not include or download it. The final multi-arch manifest is published only after both succeed. No package secrets beyond the standard Actions token are required. Private repository/package access and Actions availability are controlled by your GitHub account settings.
 
-For local wrapper checks with Python dependencies, GCC and FFmpeg installed: `python tests/smoke.py` (a test C ABI double, not real ASR). For full native tests from a locally built image with `espeak-ng` and FFmpeg installed: `ASR_IMAGE=tinyasr-api:local bash tests/integration.sh` (then `docker compose down`).
+For local wrapper checks with Python dependencies, GCC and FFmpeg installed: `python tests/smoke.py` (a test C ABI double, not real ASR). For full native tests from a locally built image with `espeak-ng`, FFmpeg and the official Python OpenAI SDK installed (or set `ASR_SDK_PYTHON` to its virtualenv interpreter): `ASR_IMAGE=tinyasr-api:local bash tests/integration.sh` (then `docker compose down`).
 
 Upstream is pinned to commit `c2e03f26442ab2e4b9e14c3919a85eede2f86d84` (API version 10, Apache-2.0 at that revision); see [upstream license](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE). The upstream license is included in the runtime image. This wrapper modifies only Cargo's library output type to build the C ABI as a shared library. The weights and source are pinned together. Image base tags and OS packages are not digest-pinned; rebuild and scan periodically.
