@@ -1,0 +1,4 @@
+services:
+  tinyasr:
+    build: .
+    image: ${ASR_IMAGE:-tinyasr-api:local}

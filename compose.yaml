@@ -1,0 +1,40 @@
+services:
+  tinyasr:
+    image: ${ASR_IMAGE:-ghcr.io/mrmigles/tinyasr-api:latest}
+    init: true
+    restart: unless-stopped
+    user: "10001:10001"
+    ports:
+      - "127.0.0.1:${ASR_PORT:-8000}:8000"
+    environment:
+      ASR_API_KEY_FILE: /run/secrets/asr_api_key
+      ASR_THREADS: "${ASR_THREADS:-2}"
+      ASR_MAX_AUDIO_SECONDS: "${ASR_MAX_AUDIO_SECONDS:-600}"
+      ASR_MAX_REQUESTS_PER_MINUTE: "${ASR_MAX_REQUESTS_PER_MINUTE:-30}"
+      ASR_MAX_UPLOAD_MB: "${ASR_MAX_UPLOAD_MB:-25}"
+    secrets:
+      - asr_api_key
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: 2.0
+    mem_limit: 1g
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+secrets:
+  asr_api_key:
+    file: ./secrets/api_key

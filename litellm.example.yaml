@@ -1,0 +1,8 @@
+model_list:
+  - model_name: tinyasr
+    litellm_params:
+      model: openai/tinyasr
+      api_base: https://asr.example.com/v1
+      api_key: os.environ/TINYASR_API_KEY
+    model_info:
+      mode: audio_transcription
